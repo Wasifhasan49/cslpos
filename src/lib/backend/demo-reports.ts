@@ -38,6 +38,11 @@ export interface DemoReportData {
   costs: Record<string, number>;
   serials: { serial: string; productId: string; branchId: string; sold: boolean;
              inTransit?: boolean }[];
+  /** Money collected against a due, with the customer's own references on it. */
+  payments: { id: string; customerId: string; branchId: string; branch: string;
+              receiptNo: string; receiptBookNo: string | null; poNo: string | null;
+              paidOn: string; method: string; reference: string | null;
+              amount: number; takenBy: string }[];
   journal: DemoReportEntry[];
   accounts: { id: string; code: string; name: string; group: string; nature: string;
               role: string | null; branchId: string | null }[];
@@ -59,6 +64,8 @@ export interface DemoReportSale {
   subtotal: number; discountPct: number; discountAmount: number;
   vatAmount: number; chargesAmount: number; total: number;
   dueAmount: number; paidAmount: number; status: string;
+  /** The buyer's purchase order, where they gave one. */
+  poNo: string | null; poDate: string | null;
   lines: { id: string; productId: string; name: string; qty: number; unitPrice: number;
            lineTotal: number; vatAmount: number; cost: number | null;
            serials: string[]; returnedQty: number; refundEach: number }[];
@@ -444,6 +451,22 @@ function datasetRows(dataset: string, data: DemoReportData, f: ReportFilters): R
           qty: t.lines.reduce((n, l) => n + l.qty - l.receivedQty, 0),
           amount: t.totalCost,
         }));
+    case "money_receipts":
+      // Every collection, with both numbers on it: ours and the one off the customer's
+      // own receipt book.
+      return data.payments.map((p): Row => ({
+        shop_id: "demo", branch_id: p.branchId, branch: p.branch,
+        d: p.paidOn, month: p.paidOn.slice(0, 7),
+        payment_id: p.id, receipt_no: p.receiptNo, receipt_book_no: p.receiptBookNo,
+        customer_id: p.customerId,
+        customer: data.customers.find((c) => c.id === p.customerId)?.name ?? "—",
+        company: data.customers.find((c) => c.id === p.customerId)?.company ?? null,
+        mobile: data.customers.find((c) => c.id === p.customerId)?.phone ?? null,
+        po_no: p.poNo,
+        method: p.method.charAt(0).toUpperCase() + p.method.slice(1),
+        reference: p.reference, note: null,
+        taken_by: p.takenBy, amount: p.amount,
+      }));
     default: return null;
   }
 }
@@ -880,6 +903,74 @@ function special(
         totals: { particulars: "Total", debit: round2(td), credit: round2(tc),
                   _kind: "total", _level: 0 } as ReportRow,
         drill: "entry_id",
+      };
+    }
+    case "po_sales": {
+      // One row per purchase order, mirroring rep_sp_po_sales(): the bills that carry
+      // the number, plus what has been paid against it — at the till when the bill was
+      // raised, and by any collection since that named it.
+      const want = String(f.status ?? "all").toLowerCase();
+      const byPo = new Map<string, {
+        customerId: string | null; customer: string; poNo: string; poDate: string | null;
+        bills: number; invoiceNos: string[]; lastBill: string; billed: number; paidAtTill: number;
+      }>();
+      for (const sale of data.sales) {
+        if (sale.status !== "completed" || !sale.poNo) continue;
+        if (!inRange(dhakaDate(sale.createdAt), f)) continue;
+        if (f.customerId && sale.customerId !== f.customerId) continue;
+        const key = `${sale.customerId ?? ""}|${sale.poNo}`;
+        const got = byPo.get(key) ?? {
+          customerId: sale.customerId, customer: sale.customerName ?? "Cash customer",
+          poNo: sale.poNo, poDate: sale.poDate, bills: 0, invoiceNos: [],
+          lastBill: dhakaDate(sale.createdAt), billed: 0, paidAtTill: 0,
+        };
+        got.bills += 1;
+        got.invoiceNos.push(sale.invoiceNo);
+        got.lastBill = dhakaDate(sale.createdAt);
+        got.billed += sale.total;
+        got.paidAtTill += sale.paidAmount;
+        byPo.set(key, got);
+      }
+
+      const rows: ReportRow[] = [];
+      let tBilled = 0;
+      let tPaid = 0;
+      let tOwed = 0;
+      let tBills = 0;
+      for (const v of byPo.values()) {
+        const named = data.payments
+          .filter((p) => p.customerId === v.customerId && p.poNo === v.poNo)
+          .reduce((t, p) => t + p.amount, 0);
+        // Capped at what was billed: an overpayment is credit on the account, not on
+        // one order.
+        const paid = Math.min(round2(v.paidAtTill + named), v.billed);
+        const owed = round2(v.billed - paid);
+        const status = owed <= 0 ? "Paid" : paid <= 0 ? "Unpaid" : "Part paid";
+        if (want !== "all" && status.toLowerCase() !== want) continue;
+        rows.push({
+          customer: v.customer, po_no: v.poNo, po_date: v.poDate,
+          invoice_nos: v.invoiceNos.join(", "), last_bill: v.lastBill, bills: v.bills,
+          billed: round2(v.billed), paid, owed, status,
+          customer_id: v.customerId, _kind: "detail", _level: 1,
+        } as ReportRow);
+        tBilled += v.billed;
+        tPaid += paid;
+        tOwed += owed;
+        tBills += v.bills;
+      }
+
+      return {
+        columns: [
+          TEXT("customer", "Customer"), TEXT("po_no", "PO No."),
+          col("po_date", "PO Date", "date"), TEXT("invoice_nos", "Bills"),
+          col("last_bill", "Billed on", "date"), col("bills", "No. of bills", "num"),
+          MONEY("billed", "Billed"), MONEY("paid", "Paid"), MONEY("owed", "Still owed"),
+          TEXT("status", "Status")],
+        rows,
+        totals: { customer: "Total", bills: tBills, billed: round2(tBilled),
+                  paid: round2(tPaid), owed: round2(tOwed),
+                  _kind: "total", _level: 0 } as ReportRow,
+        drill: "customer_id",
       };
     }
     case "due_list": {

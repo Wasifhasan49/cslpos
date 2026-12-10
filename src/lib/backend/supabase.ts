@@ -353,6 +353,8 @@ export function createSupabaseBackend(client?: SupabaseClient): Backend {
           customer_nid: input.extras.customerNid ?? null,
           narration: input.extras.narration ?? null,
           sold_by: input.extras.soldBy ?? null,
+          customer_po_no: input.extras.customerPoNo ?? null,
+          customer_po_date: input.extras.customerPoDate ?? null,
           extra_fields: input.extras.extraFields ?? null,
           ...(input.extras.card ? {
             card: {
@@ -1423,11 +1425,14 @@ export function createSupabaseBackend(client?: SupabaseClient): Backend {
           at: String(e.at), kind: e.kind as StatementEntry["kind"],
           document: String(e.document), change: num(e.change),
           note: (e.note as string | null) ?? null,
+          poNo: (e.po_no as string | null) ?? null,
+          receiptBookNo: (e.receipt_book_no as string | null) ?? null,
         })),
         purchases: ((d.purchases as Record<string, unknown>[] | null) ?? []).map((s) => ({
           id: String(s.id), invoiceNo: String(s.invoice_no), at: String(s.at),
           branch: String(s.branch), total: num(s.total), due: num(s.due),
           status: String(s.status), items: (s.items as string | null) ?? null,
+          poNo: (s.po_no as string | null) ?? null,
         })),
         owns: ((d.owns as Record<string, unknown>[] | null) ?? []).map((o) => ({
           serial: String(o.serial), product: String(o.product), bought: String(o.bought),
@@ -1447,12 +1452,23 @@ export function createSupabaseBackend(client?: SupabaseClient): Backend {
         p_reference: input.reference ?? null,
         p_note: input.note ?? null,
         p_account_id: input.accountId ?? null,
+        p_receipt_book_no: input.receiptBookNo ?? null,
+        p_po_no: input.poNo ?? null,
+        p_paid_on: input.paidOn ?? null,
       });
       if (error) throw new Error(friendlyError(error.message));
       const r = data as Record<string, unknown>;
       return {
-        receiptNo: String(r.receipt_no), paymentId: String(r.payment_id),
-        customer: String(r.customer), amount: num(r.amount),
+        receiptNo: String(r.receipt_no),
+        receiptBookNo: (r.receipt_book_no as string | null) ?? null,
+        paymentId: String(r.payment_id),
+        customer: String(r.customer),
+        customerAddress: (r.customer_address as string | null) ?? null,
+        poNo: (r.po_no as string | null) ?? null,
+        paidOn: String(r.paid_on),
+        method: String(r.method),
+        reference: (r.reference as string | null) ?? null,
+        amount: num(r.amount),
         wasOwed: num(r.was_owed), owed: num(r.owed),
         shopName: String(r.shop_name), branch: String(r.branch),
         takenBy: String(r.taken_by),
@@ -1518,6 +1534,8 @@ export function createSupabaseBackend(client?: SupabaseClient): Backend {
         customerBin: (d.customer_bin as string | null) ?? null,
         narration: (d.narration as string | null) ?? null,
         soldBy: (d.sold_by as string | null) ?? null,
+        customerPoNo: (d.customer_po_no as string | null) ?? null,
+        customerPoDate: (d.customer_po_date as string | null) ?? null,
         extraFields: (d.extra_fields as Record<string, string> | null) ?? null,
         sameDay: Boolean(d.same_day), daysOld: num(d.days_old),
         returnDays: num(d.return_days),
@@ -2863,6 +2881,7 @@ function toFilters(f?: ReportFilters): Record<string, unknown> {
   if (f.supplierId) out.supplier_id = f.supplierId;
   if (f.accountId) out.account_id = f.accountId;
   if (f.category) out.category = f.category;
+  if (f.status) out.status = f.status;
   if (f.top) out.top = f.top;
   return out;
 }

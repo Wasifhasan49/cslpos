@@ -43,7 +43,7 @@ export function MoreOptions({
   // What is filled in already, so a collapsed panel still says it has something in it.
   const filled = [
     extras.attention, extras.customerBin, extras.customerNid, extras.customerAddress,
-    extras.narration, extras.soldBy,
+    extras.narration, extras.soldBy, extras.customerPoNo,
   ].filter(Boolean).length
     + Object.values(extras.extraFields ?? {}).filter(Boolean).length
     + (extras.exchange ? 1 : 0)
@@ -104,6 +104,9 @@ export function MoreOptions({
               onChange={(e) => set({ customerAddress: e.target.value || null })}
             />
           </Field>
+          {/* Their purchase order. Also offered up front on the panel when the bill is
+              going on account, because that is when somebody always has one. */}
+          <PoFields extras={extras} onChange={set} />
           <Field label="Note on the sale">
             <Input
               value={extras.narration ?? ""}
@@ -559,6 +562,42 @@ function Field({
         ? React.cloneElement(children as React.ReactElement<{ id?: string }>, { id })
         : children}
       {hint && <span className="text-xs text-muted">{hint}</span>}
+    </div>
+  );
+}
+
+/** The buyer's purchase order: their number and their date, on the sale. */
+export function PoFields({ extras, onChange, tight }: {
+  extras: SaleExtras;
+  onChange: (patch: Partial<SaleExtras>) => void;
+  /** On the panel itself, where there is less room than inside More options. */
+  tight?: boolean;
+}) {
+  return (
+    <div className="flex flex-wrap gap-2">
+      <div className="flex-[2_1_170px]">
+        <Field
+          label="Customer PO no."
+          hint={tight ? undefined : "Their purchase order number. One PO can cover several bills."}
+        >
+          <Input
+            value={extras.customerPoNo ?? ""}
+            onChange={(e) => onChange({ customerPoNo: e.target.value || null })}
+            className="code"
+            placeholder="ABC-123"
+          />
+        </Field>
+      </div>
+      <div className="flex-[1_1_140px]">
+        <Field label="PO date">
+          <Input
+            type="date"
+            value={extras.customerPoDate ?? ""}
+            onChange={(e) => onChange({ customerPoDate: e.target.value || null })}
+            className="num"
+          />
+        </Field>
+      </div>
     </div>
   );
 }

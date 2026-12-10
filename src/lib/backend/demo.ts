@@ -286,6 +286,9 @@ export function createDemoBackend(): Backend {
   const customerPayments: {
     id: string; customerId: string; receiptNo: string; amount: number; method: string;
     reference: string | null; branchId: string; shiftId: string | null; at: string;
+    /** The customer's own references: the number off their receipt book and the
+     *  purchase order they say the money is for. */
+    receiptBookNo: string | null; poNo: string | null; paidOn: string;
   }[] = [];
   let receiptCounter = 1;
   // The full counter (P10a): the bank's EMI plans and the shop's own extra fields.
@@ -742,6 +745,7 @@ export function createDemoBackend(): Backend {
       subtotal: s.subtotal, discountPct: s.discountPct, discountAmount: s.discountAmount,
       vatAmount: s.vatAmount, chargesAmount: s.chargesAmount, total: s.total,
       dueAmount: s.dueAmount, paidAmount: s.paidAmount, status: s.status,
+      poNo: s.customerPoNo ?? null, poDate: s.customerPoDate ?? null,
       lines: s.items.map((l) => ({
         id: l.id, productId: l.productId, name: l.name, qty: l.qty,
         unitPrice: l.unitPrice, lineTotal: l.lineTotal, vatAmount: l.vatAmount,
@@ -749,6 +753,13 @@ export function createDemoBackend(): Backend {
         serials: l.serials.map((x) => x.serial),
         returnedQty: l.returnedQty, refundEach: l.refundEach,
       })),
+    })),
+    payments: customerPayments.map((p) => ({
+      id: p.id, customerId: p.customerId, branchId: p.branchId,
+      branch: branches.find((b) => b.id === p.branchId)?.name ?? "",
+      receiptNo: p.receiptNo, receiptBookNo: p.receiptBookNo, poNo: p.poNo,
+      paidOn: p.paidOn, method: p.method, reference: p.reference,
+      amount: p.amount, takenBy: staff.name,
     })),
     deliveries: deliveries.map((g) => ({ ...g, branchId: branches[0].id })),
     stock,
@@ -1309,6 +1320,8 @@ export function createDemoBackend(): Backend {
         narration: x.narration ?? null,
         soldBy: team.find((t) => t.id === x.soldBy)?.name ?? staff.name,
         extraFields: x.extraFields ?? null,
+        customerPoNo: x.customerPoNo?.trim() || null,
+        customerPoDate: x.customerPoDate || null,
         paidAmount: paidNow, dueAmount: onDue,
         sameDay: true, daysOld: 0, returnDays: shopDetails.returnDays,
         items: detailLines, returns: [],
@@ -3080,12 +3093,13 @@ export function createDemoBackend(): Backend {
           : []),
         ...mine.filter((s) => s.dueAmount > 0).map((s) => ({
           at: s.createdAt, kind: "sale" as const, document: s.invoiceNo,
-          change: s.dueAmount,
+          change: s.dueAmount, poNo: s.customerPoNo ?? null,
           note: `Total ${s.total}, paid ${s.paidAmount}`,
         })),
         ...customerPayments.filter((p) => p.customerId === customerId).map((p) => ({
           at: p.at, kind: "payment" as const, document: p.receiptNo,
           change: -p.amount, note: p.method,
+          poNo: p.poNo, receiptBookNo: p.receiptBookNo,
         })),
         ...mine.flatMap((s) => s.returns
           .filter((r) => ["reduce_due", "store_credit"].includes(r.refundMethod))
@@ -3108,7 +3122,7 @@ export function createDemoBackend(): Backend {
         entries,
         purchases: mine.map((s) => ({
           id: s.id, invoiceNo: s.invoiceNo, at: s.createdAt, branch: s.branch,
-          total: s.total, due: s.dueAmount, status: s.status,
+          total: s.total, due: s.dueAmount, status: s.status, poNo: s.customerPoNo ?? null,
           items: s.items.map((i) => i.name).join(", "),
         })).reverse(),
         owns: mine
@@ -3133,18 +3147,26 @@ export function createDemoBackend(): Backend {
       const wasOwed = dueFor(c!.id);
       const open = shifts.find(
         (sh) => sh.branchId === branch.id && sh.staffId === staff.id && !sh.closedAt);
+      const paidOn = input.paidOn ?? dhakaToday();
+      if (paidOn > dhakaToday()) fail("PAYMENT_DATE_IN_FUTURE");
       const receiptNo = `REC-${branch.code}-${new Date().getFullYear()}${String(receiptCounter++).padStart(6, "0")}`;
       customerPayments.push({
         id: crypto.randomUUID(), customerId: c!.id, receiptNo, amount: input.amount,
         method: input.method, reference: input.reference ?? null,
+        receiptBookNo: input.receiptBookNo?.trim() || null,
+        poNo: input.poNo?.trim() || null, paidOn,
         branchId: branch.id, shiftId: open?.id ?? null, at: new Date().toISOString(),
       });
       // Cash collected during a shift is cash in the drawer at closing time.
       if (input.method === "cash" && open) open.cashIn += input.amount;
 
       return {
-        receiptNo, paymentId: customerPayments[customerPayments.length - 1].id,
-        customer: c!.name, amount: input.amount, wasOwed, owed: dueFor(c!.id),
+        receiptNo, receiptBookNo: input.receiptBookNo?.trim() || null,
+        paymentId: customerPayments[customerPayments.length - 1].id,
+        customer: c!.name ?? c!.phone, customerAddress: c!.address ?? null,
+        poNo: input.poNo?.trim() || null, paidOn,
+        method: input.method, reference: input.reference ?? null,
+        amount: input.amount, wasOwed, owed: dueFor(c!.id),
         shopName: staff.shopName, branch: branch.name, takenBy: staff.name,
       };
     },
@@ -3168,6 +3190,8 @@ export function createDemoBackend(): Backend {
         .filter((s) => (input.to ? dhakaDate(s.createdAt) <= input.to : true))
         .filter((s) => !q
           || s.invoiceNo.toLowerCase().includes(q)
+          // The buyer's own purchase order number, which is what a company quotes.
+          || (s.customerPoNo ?? "").toLowerCase().includes(q)
           || (s.customerPhone ?? "").includes(q)
           || s.items.some((i) => i.name.toLowerCase().includes(q))
           || s.items.some((i) => i.serials.some((x) => x.serial.toLowerCase().includes(q))))
@@ -3212,6 +3236,7 @@ export function createDemoBackend(): Backend {
         attention: sale!.attention, customerAddress: sale!.customerAddress,
         customerBin: sale!.customerBin, narration: sale!.narration,
         soldBy: sale!.soldBy, extraFields: sale!.extraFields,
+        customerPoNo: sale!.customerPoNo, customerPoDate: sale!.customerPoDate,
         items: sale!.items, returns: sale!.returns,
         sameDay: dhakaDate(sale!.createdAt) === today,
         daysOld,

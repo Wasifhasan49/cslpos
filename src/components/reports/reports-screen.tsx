@@ -11,7 +11,8 @@ import { REGISTERS, notYetBecause } from "@/lib/reports";
 import { dhakaDate, formatDay } from "@/lib/sale";
 import { download, journalToCsv, journalToTallyXml } from "@/lib/reports-export";
 import type {
-  ChartAccount, PeriodLock, Product, ReportFilters, ReportListItem, ReportRegisterKey,
+  ChartAccount, CustomerSearchRow, PeriodLock, Product, ReportFilters, ReportListItem,
+  ReportRegisterKey,
   ReportResult,
 } from "@/lib/types";
 import { cn } from "@/lib/utils";
@@ -45,8 +46,11 @@ export function ReportsScreen() {
   const [branchId, setBranchId] = React.useState<string | null>(branch.id);
   const [accountId, setAccountId] = React.useState("");
   const [productId, setProductId] = React.useState("");
+  const [customerId, setCustomerId] = React.useState("");
+  const [status, setStatus] = React.useState("all");
   const [accounts, setAccounts] = React.useState<ChartAccount[]>([]);
   const [products, setProducts] = React.useState<Product[]>([]);
+  const [customers, setCustomers] = React.useState<CustomerSearchRow[]>([]);
 
   const say = (e: unknown) => setError(e instanceof Error ? e.message : "That didn't work.");
 
@@ -63,6 +67,8 @@ export function ReportsScreen() {
         branchId, from, to, asOn,
         accountId: accountId || null,
         productId: productId || null,
+        customerId: customerId || null,
+        status: status === "all" ? null : status,
         ...extra,
       };
       setReport(await backend.runReport(item.key, filters));
@@ -72,7 +78,7 @@ export function ReportsScreen() {
     } finally {
       setBusy(false);
     }
-  }, [backend, branchId, from, to, asOn, accountId, productId]);
+  }, [backend, branchId, from, to, asOn, accountId, productId, customerId, status]);
 
   // On a phone the report comes out UNDER a list of 130-odd names, so tapping one
   // looks like it did nothing until you scroll. Bring the answer to the person: the
@@ -95,6 +101,11 @@ export function ReportsScreen() {
     if (needsProduct(item.key) && products.length === 0) {
       backend.listProducts(branch.id).then(setProducts).catch(() => setProducts([]));
     }
+    if (needsCustomer(item.key) && customers.length === 0) {
+      backend.searchCustomers({ limit: 500 }).then(setCustomers).catch(() => setCustomers([]));
+    }
+    // A customer picker is a narrowing, not a requirement: the report is worth seeing
+    // for every customer first, which is how somebody finds the one they want.
     if (!needsAccount(item.key) && !needsProduct(item.key)) await run(item);
   };
 
@@ -242,6 +253,34 @@ export function ReportsScreen() {
                   </select>
                 </Field>
               )}
+              {needsCustomer(picked.key) && (
+                <Field label="Which customer">
+                  <select
+                    value={customerId}
+                    onChange={(e) => setCustomerId(e.target.value)}
+                    className="min-h-[44px] max-w-[260px] rounded-xl border border-line bg-white px-3 text-[15px]"
+                  >
+                    <option value="">Every customer</option>
+                    {customers.map((c) => (
+                      <option key={c.id} value={c.id}>{c.name ?? c.phone}</option>
+                    ))}
+                  </select>
+                </Field>
+              )}
+              {needsStatus(picked.key) && (
+                <Field label="Which ones">
+                  <select
+                    value={status}
+                    onChange={(e) => setStatus(e.target.value)}
+                    className="min-h-[44px] max-w-[200px] rounded-xl border border-line bg-white px-3 text-[15px]"
+                  >
+                    <option value="all">All of them</option>
+                    <option value="unpaid">Unpaid</option>
+                    <option value="part paid">Part paid</option>
+                    <option value="paid">Paid</option>
+                  </select>
+                </Field>
+              )}
               {needsProduct(picked.key) && (
                 <Field label="Which product">
                   <select
@@ -311,6 +350,8 @@ export function ReportsScreen() {
   );
 }
 
+const needsCustomer = (key: string): boolean => key === "S-45";
+const needsStatus = (key: string): boolean => key === "S-45";
 const needsAccount = (key: string): boolean => key === "A-3";
 const needsProduct = (key: string): boolean =>
   key === "ST-7" || key === "ST-14" || key === "ST-19";

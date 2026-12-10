@@ -268,7 +268,8 @@ export const SALE_ERROR_CODES = [
   "PO_LOCKED", "PO_NOT_AWAITING", "PO_NOT_DRAFT", "PO_ALREADY_FINISHED",
   "PO_PARTLY_RECEIVED", "CANCEL_REASON_REQUIRED", "BAD_PO_ACTION", "PO_NOT_RECEIVABLE",
   "PO_LINE_NOT_FOUND", "MORE_THAN_ORDERED", "BAD_PARTY_KIND", "BAD_PAYMENT_AMOUNT",
-  "OPENING_DATE_IN_FUTURE", "CUSTOMER_NOT_FOUND", "ACCOUNT_NOT_FOUND",
+  "OPENING_DATE_IN_FUTURE", "PAYMENT_DATE_IN_FUTURE", "CUSTOMER_NOT_FOUND",
+  "ACCOUNT_NOT_FOUND",
   "SAME_BRANCH", "TRANSFER_NOT_ALLOWED", "REQUEST_NOT_FOUND", "REQUEST_ALREADY_DECIDED",
   "NOTHING_TO_SEND", "TRANSFER_NOT_FOUND", "TRANSFER_NOT_IN_TRANSIT",
   "TRANSFER_LINE_NOT_FOUND", "MORE_THAN_SENT", "SERIAL_NOT_ON_THIS_TRANSFER",
@@ -478,6 +479,8 @@ export function friendlyError(raw: string): string {
     case "BAD_PARTY_KIND": return "An opening balance belongs to a customer or a supplier.";
     case "BAD_PAYMENT_AMOUNT": return "Enter how much is being paid.";
     case "OPENING_DATE_IN_FUTURE": return "An opening balance can't be dated in the future.";
+    case "PAYMENT_DATE_IN_FUTURE":
+      return "Money can't have been received tomorrow. Check the date on the receipt.";
     case "CUSTOMER_NOT_FOUND": return "That customer isn't in this shop.";
     case "ACCOUNT_NOT_FOUND":
       return "Pick an account — the one chosen is not one of this shop's.";

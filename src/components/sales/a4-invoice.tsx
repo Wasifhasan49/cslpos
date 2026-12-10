@@ -72,7 +72,15 @@ export function A4Invoice({ sale, copy }: { sale: SaleDetail; copy?: boolean }) 
         <dl className="w-[300px] shrink-0 border border-ink text-[13px]">
           <Box label="Invoice No." value={<span className="code font-semibold">{sale.invoiceNo}</span>} />
           <Box label="Date" value={<span className="num">{formatDay(sale.createdAt)}</span>} />
-          <Box label="Ref No" value={sale.extraFields?.["Ref No"] ?? ""} />
+          {/* The buyer's purchase order, where BMS left an empty "Ref No" line. One
+              PO often covers several bills, so it is printed on each of them. */}
+          <Box label="PO No." value={<span className="code">{sale.customerPoNo ?? ""}</span>} />
+          <Box
+            label="PO Date"
+            value={sale.customerPoDate
+              ? <span className="num">{formatDay(`${sale.customerPoDate}T06:00:00Z`)}</span>
+              : ""}
+          />
           <Box label="Prepared By" value={sale.staff} />
           <Box label="Entry Time" value={<span className="num">{entryTime}</span>} />
           <Box label="Bill Type" value={<span className="font-semibold">{billType}</span>} />

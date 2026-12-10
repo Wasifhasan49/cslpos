@@ -2854,6 +2854,124 @@ select pg_temp.expect_error(
   format($q$select public.collect_payment('%s', '%s', 100, 'cash', null, null, gen_random_uuid())$q$,
     :'BRANCH_A', (select v from pg_temp.p10 where k='cust')), 'ACCOUNT_NOT_FOUND');
 
+-- DONE-WHEN: a company's purchase order is followed from bill to money receipt.
+-- CSL's head office sells on the buyer's PO and collects weeks later against the
+-- buyer's own receipt book, so three numbers that are not ours have to survive the
+-- round trip: the PO, the receipt book number, and the day the money moved.
+-- A company of its own, with room on its account: the point here is the PO, not the
+-- credit limit, and the customer above is deliberately near theirs.
+create temp table po_co (k text primary key, v text);
+do $$
+declare v_id uuid;
+begin
+  insert into public.customers (shop_id, phone, name_text, company, credit_allowed,
+                                credit_limit, payment_days)
+  values ('00000000-0000-4000-8000-000000000001', '01999000111', 'Head Office Buyer Ltd',
+          'Head Office Buyer Ltd', true, 500000, 30)
+  returning id into v_id;
+  insert into po_co values ('cust', v_id::text);
+end $$;
+
+do $$
+declare r jsonb; v_cust uuid := (select v::uuid from po_co where k='cust');
+begin
+  r := public.complete_sale(
+    p_branch_id      => '00000000-0000-4000-8000-0000000000b1',
+    p_items          => jsonb_build_array(jsonb_build_object(
+                          'product_id', (select id from public.products where code = 'LOG-K120'),
+                          'qty', 1, 'unit_price', 50000)),
+    p_payment_method => 'due',
+    p_extras         => jsonb_build_object('customer_id', v_cust,
+                                           'customer_po_no', 'ABC-123',
+                                           'customer_po_date', '2026-12-01'));
+  if (select customer_po_no from public.sales where id = (r->>'sale_id')::uuid) <> 'ABC-123' then
+    raise exception 'THE PO NUMBER DID NOT STICK TO THE BILL: %', r;
+  end if;
+  if (select customer_po_date from public.sales where id = (r->>'sale_id')::uuid) <> date '2026-12-01' then
+    raise exception 'THE PO DATE DID NOT STICK TO THE BILL: %', r;
+  end if;
+  raise notice 'ok: a 50,000 bill on due carries the buyer''s PO ABC-123';
+end $$;
+
+do $$
+declare r jsonb;
+begin
+  r := public.collect_payment(
+    p_branch_id       => '00000000-0000-4000-8000-0000000000b1',
+    p_customer_id     => (select v::uuid from po_co where k='cust'),
+    p_amount          => 20000,
+    p_method          => 'cash',
+    p_receipt_book_no => '0451',
+    p_po_no           => 'ABC-123',
+    p_paid_on         => public.dhaka_today());
+  -- Both numbers come back, because both are printed on the money receipt.
+  if (r->>'receipt_book_no') <> '0451' then raise exception 'RECEIPT BOOK NO LOST: %', r; end if;
+  if (r->>'receipt_no') not like 'REC-MB-%' then raise exception 'OUR OWN RECEIPT NUMBER LOST: %', r; end if;
+  if (r->>'po_no') <> 'ABC-123' then raise exception 'PO LOST ON THE PAYMENT: %', r; end if;
+  raise notice 'ok: 20,000 taken on receipt book 0451 against PO ABC-123';
+end $$;
+
+-- The report the head office actually reads: one row per PO, part paid, 30,000 owed.
+do $$
+declare v jsonb; row jsonb;
+begin
+  v := public.report_run('S-45', jsonb_build_object(
+         'from', (public.dhaka_today() - 30)::text, 'to', public.dhaka_today()::text));
+  select e into row from jsonb_array_elements(v->'rows') e where e->>'po_no' = 'ABC-123';
+  if row is null then raise exception 'PO-WISE SALES DOES NOT SHOW ABC-123: %', v->'rows'; end if;
+  if (row->>'billed')::numeric <> 50000 then raise exception 'WRONG BILLED: %', row; end if;
+  if (row->>'paid')::numeric <> 20000 then raise exception 'WRONG PAID: %', row; end if;
+  if (row->>'owed')::numeric <> 30000 then raise exception 'WRONG OWED: %', row; end if;
+  if (row->>'status') <> 'Part paid' then raise exception 'WRONG STATUS: %', row; end if;
+  if (row->>'po_date') <> '2026-12-01' then raise exception 'WRONG PO DATE: %', row; end if;
+  raise notice 'ok: PO ABC-123 is part paid — 50,000 billed, 20,000 in, 30,000 owed';
+end $$;
+
+-- The status filter is the question "what is still unpaid?", so it has to hold.
+do $$
+declare v jsonb;
+begin
+  v := public.report_run('S-45', jsonb_build_object(
+         'from', (public.dhaka_today() - 30)::text, 'to', public.dhaka_today()::text,
+         'status', 'unpaid'));
+  if exists (select 1 from jsonb_array_elements(v->'rows') e where e->>'po_no' = 'ABC-123') then
+    raise exception 'A PART PAID PO CAME BACK UNDER "unpaid": %', v->'rows';
+  end if;
+  raise notice 'ok: filtering to unpaid leaves a part paid PO out';
+end $$;
+
+-- And the collection shows up in the money receipts register with both numbers.
+do $$
+declare v jsonb; row jsonb;
+begin
+  v := public.report_run('A-25', jsonb_build_object(
+         'from', (public.dhaka_today() - 30)::text, 'to', public.dhaka_today()::text));
+  select e into row from jsonb_array_elements(v->'rows') e where e->>'receipt_book_no' = '0451';
+  if row is null then raise exception 'THE MONEY RECEIPT IS NOT IN THE REGISTER: %', v->'rows'; end if;
+  if (row->>'po_no') <> 'ABC-123' then raise exception 'PO MISSING FROM THE REGISTER: %', row; end if;
+  raise notice 'ok: the money receipts register carries the receipt book number and the PO';
+end $$;
+
+-- Money cannot have been received tomorrow, whoever typed the date.
+select pg_temp.expect_error(
+  format($q$select public.collect_payment('%s', '%s', 100, 'cash', null, null, null, null, null,
+                                          public.dhaka_today() + 1)$q$,
+    :'BRANCH_A', (select v from po_co where k='cust')), 'PAYMENT_DATE_IN_FUTURE');
+
+-- The statement carries the buyer's own references beside ours.
+do $$
+declare v jsonb;
+begin
+  v := public.customer_statement((select po_co.v::uuid from po_co where po_co.k='cust'));
+  if not exists (select 1 from jsonb_array_elements(v->'entries') e where e->>'po_no' = 'ABC-123') then
+    raise exception 'THE STATEMENT DOES NOT SHOW THE PO';
+  end if;
+  if not exists (select 1 from jsonb_array_elements(v->'entries') e where e->>'receipt_book_no' = '0451') then
+    raise exception 'THE STATEMENT DOES NOT SHOW THE RECEIPT BOOK NUMBER';
+  end if;
+  raise notice 'ok: the statement shows the PO against the bill and the receipt book against the payment';
+end $$;
+
 -- ---- The due list, aged ----
 do $$
 declare row jsonb;

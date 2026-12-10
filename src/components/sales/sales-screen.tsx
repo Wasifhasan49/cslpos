@@ -87,12 +87,12 @@ export function SalesScreen() {
           <div className="min-w-[240px] flex-[2_1_280px]">
             <Field
               label="Find a sale"
-              hint="An invoice number, a phone, a serial or a product name — whichever you have."
+              hint="An invoice number, the customer's PO number, a phone, a serial or a product name — whichever you have."
             >
               <Input
                 value={query}
                 onChange={(e) => setQuery(e.target.value)}
-                placeholder="DEMO-MB-2026000012, 01712…, SN0098, keyboard"
+                placeholder="CSLPOS-AGR-2026000012, ABC-123, 01712…, SN0098, keyboard"
                 className="h-12"
               />
             </Field>

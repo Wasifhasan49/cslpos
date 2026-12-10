@@ -339,6 +339,11 @@ export interface Backend {
   collectPayment(input: {
     branchId: string; customerId: string; amount: number; method: string;
     reference?: string | null; note?: string | null; accountId?: string | null;
+    /** The number on the customer's own receipt book, and the PO they say the money
+     *  is for. Both are theirs, both optional, both printed. */
+    receiptBookNo?: string | null; poNo?: string | null;
+    /** The day the money moved. Left out, today. */
+    paidOn?: string | null;
   }): Promise<PaymentReceipt>;
 
   // --- The full counter (P10a) ---

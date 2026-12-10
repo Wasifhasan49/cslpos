@@ -859,8 +859,12 @@ export interface SaleDetail {
   narration?: string | null;
   /** Who made the sale, which in a shop with floor staff is not always who rang it up. */
   soldBy?: string | null;
-  /** The shop's own fields, as { "Ref No": "4471" }. */
+  /** The shop's own fields, as { "PO number": "4471" }. */
   extraFields?: Record<string, string> | null;
+  /** The buyer's purchase order: their number, not ours, and one PO often covers
+   *  several bills. */
+  customerPoNo?: string | null;
+  customerPoDate?: string | null;
   /** What was paid at the time, and what went on the slate (P10). */
   paidAmount?: number;
   dueAmount?: number;
@@ -973,9 +977,15 @@ export interface DueRow {
 export interface StatementEntry {
   at: string;
   kind: "opening" | "sale" | "payment" | "return";
+  /** Ours: the invoice or receipt number. */
   document: string;
   change: number;
   note: string | null;
+  /** Theirs: the purchase order the bill was raised against, or that the payment
+   *  named. The reference their accounts department will quote back. */
+  poNo?: string | null;
+  /** Theirs: the number off the paper receipt book, on a payment. */
+  receiptBookNo?: string | null;
 }
 
 export interface CustomerStatement {
@@ -1001,6 +1011,7 @@ export interface CustomerStatement {
   purchases: {
     id: string; invoiceNo: string; at: string; branch: string;
     total: number; due: number; status: string; items: string | null;
+    poNo?: string | null;
   }[];
   /** Serial-tracked items this customer owns, with the warranty end date. */
   owns: {
@@ -1010,9 +1021,20 @@ export interface CustomerStatement {
 }
 
 export interface PaymentReceipt {
+  /** Ours: handed out per branch and never repeated. */
   receiptNo: string;
+  /** Theirs: the number on the paper receipt book the collector signed. Both are
+   *  printed, because their accounts department will quote the second one. */
+  receiptBookNo: string | null;
   paymentId: string;
   customer: string;
+  customerAddress: string | null;
+  /** The purchase order the customer said the money was for, if they said. */
+  poNo: string | null;
+  /** The day the money moved, which is not always the day it was typed in. */
+  paidOn: string;
+  method: string;
+  reference: string | null;
   amount: number;
   wasOwed: number;
   owed: number;
@@ -1074,6 +1096,10 @@ export interface SaleExtras {
   customerBin?: string | null;
   customerNid?: string | null;
   narration?: string | null;
+  /** The buyer's purchase order number and its date — their reference, written on the
+   *  bill. One PO commonly covers several bills. */
+  customerPoNo?: string | null;
+  customerPoDate?: string | null;
   /** Defaults to whoever is logged in. */
   soldBy?: string | null;
   /** The shop's own fields, by name. Only ones it has defined are accepted. */
@@ -1535,6 +1561,8 @@ export interface ReportFilters {
   supplierId?: string | null;
   accountId?: string | null;
   category?: string | null;
+  /** For PO-wise sales: unpaid, part paid, paid, or all of them. */
+  status?: string | null;
   top?: number | null;
 }
 

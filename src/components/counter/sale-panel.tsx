@@ -8,7 +8,7 @@ import { Input, Label } from "@/components/ui/input";
 import {
   PAYMENT_METHODS, formatTaka, phoneShown, quickCashAmounts, warrantyLabel, type Totals,
 } from "@/lib/sale";
-import { MoreOptions } from "./more-options";
+import { MoreOptions, PoFields } from "./more-options";
 import { expandSerialRange, parseSerialList } from "@/lib/serials";
 import { useSale } from "@/lib/store/sale-store";
 import type {
@@ -403,6 +403,16 @@ export function SalePanel({ staff, products, totals, blocker, nextInvoiceHint, s
                 <span className="text-[13px] text-muted">
                   They already owe <span className="num">{formatTaka(customer.owed)}</span>.
                 </span>
+              )}
+              {/* A company that pays later nearly always sent a purchase order first,
+                  and the number is what both sides will quote afterwards — so it is
+                  asked for here rather than buried under More options. */}
+              {onDue > 0 && (
+                <PoFields
+                  extras={s.extras}
+                  onChange={(patch) => s.setExtras({ ...s.extras, ...patch })}
+                  tight
+                />
               )}
             </div>
           )}

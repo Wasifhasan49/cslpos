@@ -5,10 +5,11 @@ import {
   Check as CheckIcon, Copy, HandCoins, Pencil, Plus, Printer, Search, TriangleAlert, Users,
 } from "lucide-react";
 import { PrintSheet } from "@/components/print/print-sheet";
+import { MoneyReceipt } from "./money-receipt";
 import { useStaff } from "@/components/staff-provider";
 import { Button } from "@/components/ui/button";
 import { Input, Label } from "@/components/ui/input";
-import { formatDay, formatTaka } from "@/lib/sale";
+import { dhakaToday, formatDay, formatTaka } from "@/lib/sale";
 import type {
   CustomerGroup, CustomerRow, CustomerStatement, DueRow, PaymentReceipt, PriceList,
 } from "@/lib/types";
@@ -41,6 +42,9 @@ export function CustomersScreen() {
   const [error, setError] = React.useState("");
   const [busy, setBusy] = React.useState(false);
   const [nonce, setNonce] = React.useState(0);
+  // Held here, not inside the customer's panel: taking a payment reloads the list, which
+  // remounts the panel — and a money receipt that disappears cannot be printed.
+  const [receipt, setReceipt] = React.useState<PaymentReceipt | null>(null);
 
   React.useEffect(() => {
     let cancelled = false;
@@ -102,12 +106,36 @@ export function CustomersScreen() {
 
       {error && <p role="alert" className="text-sm font-semibold text-bad-ink">{error}</p>}
 
+      {receipt && (
+        <div className="flex flex-col gap-2">
+          <div className="no-print flex flex-wrap items-center gap-3 rounded-lg bg-ok-bg p-3 text-ok-ink">
+            <p className="flex items-center gap-2 font-semibold">
+              <CheckIcon className="size-5" aria-hidden /> Receipt {receipt.receiptNo}
+              {receipt.receiptBookNo && (
+                <span className="code font-normal">· book {receipt.receiptBookNo}</span>
+              )}
+            </p>
+            <p className="flex-1 text-[15px]">
+              <span className="num">{formatTaka(receipt.amount)}</span> taken from{" "}
+              {receipt.customer}. They owed <span className="num">{formatTaka(receipt.wasOwed)}</span>;
+              now <span className="num">{formatTaka(receipt.owed)}</span>.
+            </p>
+            <Button size="sm" variant="outline" onClick={() => window.print()}>
+              <Printer className="size-4" aria-hidden /> Print the receipt
+            </Button>
+            <Button size="sm" variant="ghost" onClick={() => setReceipt(null)}>Done</Button>
+          </div>
+          <MoneyReceipt receipt={receipt} />
+        </div>
+      )}
+
       {(tab === "people" || !isManager) && (
         <People
           key={nonce} groups={groups} priceLists={priceLists} busy={busy} run={run}
+          onPaid={setReceipt}
         />
       )}
-      {tab === "dues" && isManager && <Dues key={nonce} busy={busy} run={run} />}
+      {tab === "dues" && isManager && <Dues key={nonce} busy={busy} run={run} onPaid={setReceipt} />}
       {tab === "groups" && isManager && (
         <Groups groups={groups} priceLists={priceLists} busy={busy} run={run} />
       )}
@@ -131,12 +159,14 @@ function Main({ children }: { children: React.ReactNode }) {
 // ---------------------------------------------------------------------------
 
 function People({
-  groups, priceLists, busy, run,
+  groups, priceLists, busy, run, onPaid,
 }: {
   groups: CustomerGroup[];
   priceLists: PriceList[];
   busy: boolean;
   run: (fn: () => Promise<void>) => Promise<void>;
+  /** Handed up to the screen, which outlives the reload a payment causes. */
+  onPaid: (r: PaymentReceipt) => void;
 }) {
   const { backend, staff } = useStaff();
   const [rows, setRows] = React.useState<CustomerRow[] | null>(null);
@@ -256,7 +286,7 @@ function People({
                 </span>
               </div>
               {openId === c.id && (
-                <Statement customerId={c.id} busy={busy} run={run} />
+                <Statement customerId={c.id} busy={busy} run={run} onPaid={onPaid} />
               )}
             </li>
           ))}
@@ -475,17 +505,17 @@ function CustomerForm({
 // ---------------------------------------------------------------------------
 
 function Statement({
-  customerId, busy, run,
+  customerId, busy, run, onPaid,
 }: {
   customerId: string;
   busy: boolean;
   run: (fn: () => Promise<void>) => Promise<void>;
+  onPaid: (r: PaymentReceipt) => void;
 }) {
   const { backend, branch } = useStaff();
   const [st, setSt] = React.useState<CustomerStatement | null>(null);
   const [error, setError] = React.useState("");
   const [collecting, setCollecting] = React.useState(false);
-  const [receipt, setReceipt] = React.useState<PaymentReceipt | null>(null);
   const [printing, setPrinting] = React.useState(false);
   const [nonce, setNonce] = React.useState(0);
 
@@ -506,18 +536,6 @@ function Statement({
 
   return (
     <div className="flex flex-col gap-3 border-t border-subtle px-3 py-3">
-      {receipt && (
-        <div className="flex flex-col gap-1 rounded-lg bg-ok-bg p-3 text-ok-ink">
-          <p className="flex items-center gap-2 font-semibold">
-            <CheckIcon className="size-5" aria-hidden /> Receipt {receipt.receiptNo}
-          </p>
-          <p className="text-[15px]">
-            <span className="num">{formatTaka(receipt.amount)}</span> taken from{" "}
-            {receipt.customer}. They owed <span className="num">{formatTaka(receipt.wasOwed)}</span>;
-            now <span className="num">{formatTaka(receipt.owed)}</span>.
-          </p>
-        </div>
-      )}
 
       <div className="flex flex-wrap gap-2">
         <Bucket label="Owed now" value={st.owed} warn={st.owed > 0} />
@@ -589,13 +607,14 @@ function Statement({
       {collecting ? (
         <CollectForm
           owed={st.owed}
+          openPos={openPurchaseOrders(st)}
           busy={busy}
           onCancel={() => setCollecting(false)}
-          onCollect={(amount, method, reference) => run(async () => {
+          onCollect={(c) => run(async () => {
             const r = await backend.collectPayment({
-              branchId: branch.id, customerId, amount, method, reference,
+              branchId: branch.id, customerId, ...c,
             });
-            setReceipt(r);
+            onPaid(r);
             setCollecting(false);
             setNonce((n) => n + 1);
           })}
@@ -615,6 +634,20 @@ function Statement({
       )}
     </div>
   );
+}
+
+/**
+ * The purchase orders this customer still has money outstanding on.
+ *
+ * Offered as a list so a collector picks rather than types: a mistyped PO on a payment
+ * is worse than none, because it credits the wrong order on the report everyone reads.
+ */
+function openPurchaseOrders(st: CustomerStatement): string[] {
+  const out: string[] = [];
+  for (const p of st.purchases) {
+    if (p.due > 0 && p.poNo && !out.includes(p.poNo)) out.push(p.poNo);
+  }
+  return out;
 }
 
 /** SMS comes in P15. Until then the message is ready to paste into whatever they use. */
@@ -644,23 +677,44 @@ function RemindButton({ st }: { st: CustomerStatement }) {
   );
 }
 
+/** What a collection is: the money, how it came, and the customer's own references. */
+export interface Collection {
+  amount: number;
+  method: string;
+  reference: string | null;
+  receiptBookNo: string | null;
+  poNo: string | null;
+  paidOn: string;
+}
+
 function CollectForm({
-  owed, busy, onCollect, onCancel,
+  owed, openPos, busy, onCollect, onCancel,
 }: {
   owed: number;
+  /** PO numbers this customer still owes on, so the collector picks rather than types. */
+  openPos: string[];
   busy: boolean;
-  onCollect: (amount: number, method: string, reference: string | null) => void;
+  onCollect: (c: Collection) => void;
   onCancel: () => void;
 }) {
   const [amount, setAmount] = React.useState(String(Math.round(owed)));
   const [method, setMethod] = React.useState("cash");
   const [reference, setReference] = React.useState("");
+  const [bookNo, setBookNo] = React.useState("");
+  const [poNo, setPoNo] = React.useState(openPos.length === 1 ? openPos[0] : "");
+  const [paidOn, setPaidOn] = React.useState(dhakaToday());
   const taking = Number(amount) || 0;
 
   return (
     <form
       className="flex flex-wrap items-end gap-3 border-t border-subtle pt-3"
-      onSubmit={(e) => { e.preventDefault(); onCollect(taking, method, reference || null); }}
+      onSubmit={(e) => {
+        e.preventDefault();
+        onCollect({
+          amount: taking, method, reference: reference || null,
+          receiptBookNo: bookNo || null, poNo: poNo || null, paidOn,
+        });
+      }}
     >
       <div className="w-40">
         <Field label="How much">
@@ -693,6 +747,38 @@ function CollectForm({
       <div className="w-44">
         <Field label="Reference" hint="Cheque or transaction number.">
           <Input value={reference} onChange={(e) => setReference(e.target.value)} className="num" />
+        </Field>
+      </div>
+      {/* The three things that are the customer's, not ours: the number on the paper
+          receipt they are signing for, the order they say it is for, and the day the
+          money actually moved — which is not always the day somebody types it in. */}
+      <div className="w-44">
+        <Field label="Receipt book no." hint="The number on their own receipt.">
+          <Input value={bookNo} onChange={(e) => setBookNo(e.target.value)} className="code" />
+        </Field>
+      </div>
+      <div className="w-44">
+        <Field label="Against PO" hint={openPos.length > 0 ? undefined : "If they said which order."}>
+          {openPos.length > 0 ? (
+            <select
+              value={poNo}
+              onChange={(e) => setPoNo(e.target.value)}
+              className="h-11 w-full rounded-lg border border-line-strong bg-surface px-3 text-base"
+            >
+              <option value="">Not said</option>
+              {openPos.map((p) => <option key={p} value={p}>{p}</option>)}
+            </select>
+          ) : (
+            <Input value={poNo} onChange={(e) => setPoNo(e.target.value)} className="code" />
+          )}
+        </Field>
+      </div>
+      <div className="w-40">
+        <Field label="Paid on">
+          <Input
+            type="date" value={paidOn} max={dhakaToday()}
+            onChange={(e) => setPaidOn(e.target.value)} className="num"
+          />
         </Field>
       </div>
       <Button type="submit" disabled={busy || taking <= 0}>Take the payment</Button>
@@ -751,6 +837,14 @@ function StatementPrint({ st, onBack }: { st: CustomerStatement; onBack: () => v
                   </td>
                   <td className="py-1.5">
                     <span className="code text-[13px]">{e.document}</span>
+                    {/* Their own references beside ours: the order the bill was raised
+                        against, and the receipt book the collector signed. */}
+                    {e.poNo && (
+                      <span className="text-[13px] text-muted"> · PO <span className="code">{e.poNo}</span></span>
+                    )}
+                    {e.receiptBookNo && (
+                      <span className="text-[13px] text-muted"> · book <span className="code">{e.receiptBookNo}</span></span>
+                    )}
                     {e.note && <span className="text-[13px] text-muted"> · {e.note}</span>}
                   </td>
                   <td className="num py-1.5 text-right">
@@ -787,10 +881,11 @@ function StatementPrint({ st, onBack }: { st: CustomerStatement; onBack: () => v
 // ---------------------------------------------------------------------------
 
 function Dues({
-  busy, run,
+  busy, run, onPaid,
 }: {
   busy: boolean;
   run: (fn: () => Promise<void>) => Promise<void>;
+  onPaid: (r: PaymentReceipt) => void;
 }) {
   const { backend } = useStaff();
   const [rows, setRows] = React.useState<DueRow[] | null>(null);
@@ -867,7 +962,7 @@ function Dues({
               </span>
             </button>
             {openId === r.customerId && (
-              <Statement customerId={r.customerId} busy={busy} run={run} />
+              <Statement customerId={r.customerId} busy={busy} run={run} onPaid={onPaid} />
             )}
           </li>
         ))}
